@@ -4,17 +4,9 @@ Interfaz móvil con inicio de sesión por cédula y PIN. Al ingresar se consulta
 en BioTime que exista exactamente un trabajador activo con ese código. El PIN
 es independiente de BioTime y se almacena como hash local, no en texto plano.
 
-**Registro experimental:** al pulsar «Registrar marcación» se inserta una fila
-real en `iclock_transaction` de la base configurada. La marcación se identifica
-como `WEB SISTEMAS`, con verificación por contraseña (`verify_type = 0`) y sin
-atribuirla a un dispositivo biométrico (`source` y terminal vacíos). La escritura
-directa no está confirmada como mecanismo oficial de integración de BioTime.
-En una muestra de la base, los ajustes nativos usan `source = 2` y están
-vinculados a `att_punchadjustment`; esta aplicación no crea ese ajuste y **no
-se ha comprobado que BioTime los clasifique como manuales**.
-Comprueba en BioTime que aparezca y, antes de usarla para nómina, valida el
-cálculo de asistencia y si hace falta recalcularlo. SIGNOM sincroniza marcas
-desde esa tabla, pero las jornadas calculadas pueden necesitar recálculo.
+La aplicación consulta y registra mediante la API HTTPS de BioTime; no se
+conecta directamente a SQL Server. La API puede responder en modo de prueba:
+en ese caso se muestra que la marcación fue validada, pero no guardada.
 
 ## Ejecutar
 
@@ -25,11 +17,10 @@ ejecuta:
 node server.js
 ```
 
-Abre `http://127.0.0.1:3000`. Por defecto se utiliza la sección `[source_db]`
-del archivo `secrets.ini` de SIGNOM, sin copiar las contraseñas. Para usar otro
-archivo, define `$env:BIOTIME_CONFIG` con su ruta antes de iniciar. Si el host
-de ese archivo es local al servidor de BioTime, define también
-`$env:BIOTIME_HOST` con la dirección accesible desde este equipo.
+Abre `http://127.0.0.1:3000`. Configura `BIOTIME_API_URL` con la URL HTTPS
+de la API, y el token mediante `BIOTIME_API_TOKEN` o un archivo privado
+indicado por `BIOTIME_API_TOKEN_FILE`. La variable de token tiene prioridad.
+No compartas estos valores ni los subas al repositorio.
 
 Para registrar o cambiar un PIN local, en una terminal privada:
 
@@ -40,8 +31,8 @@ Remove-Item Env:\NUEVO_PIN
 ```
 
 El usuario solo podrá acceder si coincide con un empleado activo en BioTime.
-Protege `usuarios.local.json` y el archivo de credenciales de SIGNOM con
-permisos de Windows; no los compartas ni los subas al repositorio.
+Protege `usuarios.local.json` y el token con permisos de Windows; no los
+compartas ni los subas al repositorio.
 Opcionalmente, `USUARIOS_FILE` permite elegir otra ubicación para el archivo de
 usuarios; la ruta debe existir y ser accesible para el proceso.
 
@@ -63,24 +54,26 @@ para pruebas y debe cambiarse por uno más robusto antes de desplegar.
 Las sesiones duran ocho horas y se pierden al reiniciar el servidor. Después de
 cinco intentos de ingreso desde una misma conexión se espera 15 minutos. Si se
 usa un proxy, ese límite se aplica a todas las conexiones que lleguen desde él.
-Antes de producción utiliza una cuenta SQL con los permisos mínimos necesarios
-y revisa autenticación y límites de intentos para el despliegue.
+Antes de producción revisa la autenticación y los límites de intentos.
 
 ## Imagen para Dokploy
 
-El `Dockerfile` instala las dependencias y ejecuta la aplicación sin privilegios.
-Monta los archivos de configuración SQL y usuarios como secretos de solo lectura
-accesibles por el usuario del contenedor, en `/run/secrets/biotime.ini` y
+El `Dockerfile` ejecuta la aplicación sin privilegios. Configura el token en
+Dokploy mediante `BIOTIME_API_TOKEN` o móntalo como secreto de solo lectura en
+`/run/secrets/biotime_api_token`. Monta el archivo de usuarios como secreto de
+solo lectura accesible por el usuario del contenedor, en
 `/run/secrets/usuarios.json`. No incluyas credenciales en la imagen. El chequeo
 de salud comprueba únicamente que el proceso HTTP responda; no verifica BioTime.
 
-El proyecto `ACCESO` y su aplicación están creados en Dokploy, pero **no están
-publicados**: se necesita una ruta privada segura desde el servidor a BioTime,
-el registro DNS del dominio, HTTPS y una configuración confiable del proxy.
-También se debe reemplazar el PIN de prueba por credenciales resistentes antes
-de exponer el servicio. Usa una sola réplica: las sesiones y el límite de
-intentos están en memoria. La escritura directa a BioTime sigue siendo
-experimental; valida su clasificación y cálculo antes de usarla en nómina.
+La interfaz está publicada en `https://acesso.grupo-santacruz.com`, pero el
+inicio de sesión y las marcaciones requieren configurar la API y el archivo de
+usuarios con PIN resistentes. Dokploy confía únicamente en la IP actual de
+Traefik; si cambia, revisa y actualiza la IP autorizada.
+El despliegue automático está desactivado porque el proxy de este servidor
+requiere reaplicar las etiquetas de Traefik al servicio después de desplegar.
+Usa una sola réplica: las sesiones y el límite de intentos están en memoria.
+Valida la clasificación y el cálculo de las marcaciones antes de usarlas en
+nómina.
 La imagen usa `NODE_ENV=production` y exige un PIN de 8 a 12 dígitos; el PIN
 de cuatro dígitos de desarrollo no permite iniciar sesión en producción.
 
@@ -91,13 +84,11 @@ Ejecuta `node --test`. `POST /api/login` valida PIN y trabajador; `GET
 sesión. `POST /api/marcaciones` requiere sesión y recibe `{"tipo":"entrada"}`
 o `"salida"` junto con `"hora":"HH:MM"`; el trabajador se toma exclusivamente
 de la sesión. El campo permite ingresar horas del día actual en
-Colombia; la hora se asigna a la fecha actual según SQL Server y no se aceptan
-horas futuras. En cada
-marcación se vuelve a verificar que siga activo. Se rechazan marcaciones si ya
-hay una dentro de dos minutos de la hora elegida, para evitar duplicados.
+Colombia; la API asigna la fecha actual y rechaza horas futuras. En cada
+marcación la API vuelve a verificar que el trabajador siga activo y rechaza
+marcaciones cercanas duplicadas.
 
 Si ocurre un error de conexión durante el registro, el resultado puede ser
-incierto: consulta BioTime antes de intentar nuevamente. El servicio usa la hora
-UTC del servidor SQL convertida a la hora de Colombia.
+incierto: consulta BioTime antes de intentar nuevamente.
 En el agente continuo de SIGNOM, una marcación insertada con una hora anterior
 puede tardar hasta la siguiente reconciliación completa en sincronizarse.

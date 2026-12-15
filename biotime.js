@@ -1,122 +1,60 @@
 "use strict";
 
 const fs = require("node:fs/promises");
-const path = require("node:path");
-const sql = require("mssql");
 
-async function conectar() {
-  const configPath = process.env.BIOTIME_CONFIG ||
-    path.resolve(__dirname, "..", "..", "suite-santacruz", "SIGNOM", "secrets.ini");
-  const text = await fs.readFile(configPath, "utf8");
-  const config = {};
-  let section = "";
-  for (const line of text.split(/\r?\n/)) {
-    const header = line.match(/^\s*\[([^\]]+)\]/);
-    if (header) section = header[1];
-    else if (section === "source_db") {
-      const entry = line.match(/^\s*([^#;=]+?)\s*=\s*(.*?)\s*$/);
-      if (entry) config[entry[1].trim()] = entry[2];
-    }
+async function configuracion() {
+  const url = new URL(process.env.BIOTIME_API_URL || "");
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+    throw new Error("BIOTIME_API_URL debe ser una URL HTTPS válida.");
   }
-  if (!config.host || !config.database || !config.sql_user || !config.sql_password ||
-      (config.auth && config.auth !== "sql")) {
-    throw new Error("Configuración SQL de BioTime incompleta o no compatible.");
-  }
-  const port = Number(config.port || 1433);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Puerto SQL inválido.");
-  const pool = new sql.ConnectionPool({
-    server: process.env.BIOTIME_HOST || config.host,
-    port,
-    database: config.database,
-    user: config.sql_user,
-    password: config.sql_password,
-    connectionTimeout: 5000,
-    requestTimeout: 5000,
-    options: { encrypt: true, trustServerCertificate: true },
+  const token = (process.env.BIOTIME_API_TOKEN ||
+    (process.env.BIOTIME_API_TOKEN_FILE && await fs.readFile(process.env.BIOTIME_API_TOKEN_FILE, "utf8")) || "").trim();
+  if (!token || /\s/.test(token)) throw new Error("Token de BioTime no configurado o inválido.");
+  return { base: url.toString().replace(/\/+$/, ""), token };
+}
+
+async function solicitar(ruta, datos) {
+  const { base, token } = await configuracion();
+  const response = await fetch(`${base}${ruta}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify(datos),
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
   });
-  await pool.connect();
-  return pool;
+  let cuerpo;
+  try {
+    cuerpo = await response.json();
+  } catch {
+    throw new Error("Respuesta inválida de la API de BioTime.");
+  }
+  if (!cuerpo || typeof cuerpo !== "object" || Array.isArray(cuerpo)) {
+    throw new Error("Respuesta inválida de la API de BioTime.");
+  }
+  return { status: response.status, cuerpo };
 }
 
 async function buscarEmpleado(cedula) {
-  const pool = await conectar();
-  try {
-    const result = await pool.request().input("codigo", sql.NVarChar(20), cedula).query(`
-      SELECT id, emp_code, first_name, last_name, emp_status
-      FROM dbo.personnel_employee
-      WHERE LTRIM(RTRIM(emp_code)) = @codigo
-    `);
-    if (result.recordset.length !== 1 || Number(result.recordset[0].emp_status) !== 1) return null;
-    const empleado = result.recordset[0];
-    return {
-      id: empleado.id,
-      codigo: empleado.emp_code.trim(),
-      nombre: [empleado.first_name, empleado.last_name].filter(Boolean).join(" ").trim(),
-    };
-  } finally {
-    await pool.close();
+  const { status, cuerpo } = await solicitar("/empleados/validar", { cedula });
+  if (status !== 200 || !Object.hasOwn(cuerpo, "empleado")) {
+    throw new Error("No se pudo validar el empleado en BioTime.");
   }
+  const empleado = cuerpo.empleado;
+  if (empleado === null) return null;
+  if (!empleado || typeof empleado !== "object" || empleado.codigo !== cedula ||
+      typeof empleado.nombre !== "string" || !empleado.nombre.trim()) {
+    throw new Error("Respuesta de empleado inválida de BioTime.");
+  }
+  return empleado;
 }
 
-async function registrarMarcacion(empleado, tipo, hora, { prueba = false } = {}) {
-  if (typeof hora !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora)) {
-    throw new Error("Hora de marcación inválida.");
+async function registrarMarcacion(empleado, tipo, hora) {
+  const { status, cuerpo } = await solicitar("/marcaciones", { cedula: empleado.codigo, tipo, hora });
+  const estados = { registrada: 201, simulada: 200, futura: 400, empleado: 403, duplicada: 409 };
+  if (!Object.hasOwn(estados, cuerpo.resultado) || estados[cuerpo.resultado] !== status) {
+    throw new Error("Respuesta de marcación inesperada de BioTime.");
   }
-  const [horas, minutos] = hora.split(":").map(Number);
-  const pool = await conectar();
-  try {
-    const result = await pool.request()
-      .input("id", sql.Int, empleado.id)
-      .input("codigo", sql.NVarChar(20), empleado.codigo)
-      .input("estado", sql.NVarChar(5), tipo === "entrada" ? "0" : "1")
-      .input("minutos", sql.Int, horas * 60 + minutos)
-      .input("prueba", sql.Bit, prueba)
-      .query(`
-        SET XACT_ABORT ON;
-        BEGIN TRANSACTION;
-        DECLARE @lock_result int, @ahora datetime = DATEADD(hour, -5, GETUTCDATE());
-        DECLARE @marca datetime = DATEADD(minute, @minutos, CONVERT(datetime, CONVERT(date, @ahora)));
-        DECLARE @recurso nvarchar(255) = N'marcaciones-web:' + @codigo;
-        EXEC @lock_result = sys.sp_getapplock
-          @Resource = @recurso, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 5000;
-        IF @lock_result < 0
-          THROW 51000, 'No se pudo bloquear la marcacion.', 1;
-        IF @marca > @ahora
-        BEGIN
-          ROLLBACK TRANSACTION;
-          SELECT 'futura' AS resultado;
-          RETURN;
-        END;
-        IF (SELECT COUNT(*) FROM dbo.personnel_employee WITH (UPDLOCK, HOLDLOCK)
-            WHERE LTRIM(RTRIM(emp_code)) = @codigo) <> 1
-           OR NOT EXISTS (SELECT 1 FROM dbo.personnel_employee
-                          WHERE id = @id AND LTRIM(RTRIM(emp_code)) = @codigo AND emp_status = 1)
-        BEGIN
-          ROLLBACK TRANSACTION;
-          SELECT 'empleado' AS resultado;
-          RETURN;
-        END;
-        IF EXISTS (SELECT 1 FROM dbo.iclock_transaction
-                   WHERE emp_code = @codigo
-                     AND punch_time BETWEEN DATEADD(minute, -2, @marca) AND DATEADD(minute, 2, @marca))
-        BEGIN
-          ROLLBACK TRANSACTION;
-          SELECT 'duplicada' AS resultado;
-          RETURN;
-        END;
-        INSERT INTO dbo.iclock_transaction
-          (emp_code, emp_id, punch_time, punch_state, verify_type, terminal_alias, upload_time)
-        VALUES (@codigo, @id, @marca, @estado, 0, N'WEB SISTEMAS', @ahora);
-        DECLARE @marcacion_id int = SCOPE_IDENTITY();
-        IF @prueba = 1 ROLLBACK TRANSACTION;
-        ELSE COMMIT TRANSACTION;
-        SELECT CASE WHEN @prueba = 1 THEN 'simulada' ELSE 'registrada' END AS resultado, @marcacion_id AS id,
-               CONVERT(varchar(19), @marca, 120) AS fecha;
-      `);
-    return result.recordset[0];
-  } finally {
-    await pool.close();
-  }
+  return cuerpo;
 }
 
 module.exports = { buscarEmpleado, registrarMarcacion };

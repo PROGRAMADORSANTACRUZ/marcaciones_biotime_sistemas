@@ -4,7 +4,8 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3000 \
     TZ=America/Bogota \
-    BIOTIME_CONFIG=/run/secrets/biotime.ini \
+    BIOTIME_API_URL=https://apiconsulta.grupo-santacruz.com/biotime \
+    BIOTIME_API_TOKEN_FILE=/run/secrets/biotime_api_token \
     USUARIOS_FILE=/run/secrets/usuarios.json
 
 WORKDIR /app

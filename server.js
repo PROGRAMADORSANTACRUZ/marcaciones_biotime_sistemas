@@ -154,6 +154,9 @@ function createServer({ consultarEmpleado = buscarEmpleado, comprobarPin = verif
           if (result.resultado === "futura") {
             return json(res, 400, { error: "La hora no puede ser futura." });
           }
+          if (result.resultado === "simulada" && result.fecha) {
+            return json(res, 200, { mensaje: "Prueba: marcación validada, no se guardó en BioTime.", fecha: result.fecha });
+          }
           if (result.resultado !== "registrada" || !result.id || !result.fecha) {
             throw new Error("Respuesta de registro inesperada.");
           }
@@ -184,7 +187,7 @@ if (require.main === module) {
   const host = process.env.HOST || "127.0.0.1";
   createServer().listen(port, host, () => {
     console.log(`Interfaz disponible en http://${host}:${port}`);
-    console.log("Las marcaciones se escriben directamente en BioTime; uso experimental.");
+    console.log("Las marcaciones se envían a la API de BioTime.");
   });
 }
 

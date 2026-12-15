@@ -8,9 +8,6 @@
     "crear-usuario": "node crear-usuario.js",
     "test": "node --test"
   },
-  "dependencies": {
-    "mssql": "^12.8.4"
-  },
   "engines": {
     "node": ">=18.19"
   }

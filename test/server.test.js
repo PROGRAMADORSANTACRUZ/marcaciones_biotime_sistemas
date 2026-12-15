@@ -63,7 +63,7 @@ test("rechaza marcación duplicada y no confirma cuando falla la escritura", asy
     consultarEmpleado: async () => ({ id: 1, codigo: "123", nombre: "Persona" }),
     guardarMarcacion: async () => {
       if (resultado === "error") throw new Error("Conexión perdida");
-      return { resultado };
+      return { resultado, fecha: "2026-01-01 08:00:00" };
     },
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -78,6 +78,11 @@ test("rechaza marcación duplicada y no confirma cuando falla la escritura", asy
     method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie },
     body: JSON.stringify({ tipo: "salida", hora: "08:00" }),
   });
+  resultado = "simulada";
+  const simulated = await punch();
+  assert.equal(simulated.status, 200);
+  assert.equal((await simulated.json()).mensaje, "Prueba: marcación validada, no se guardó en BioTime.");
+  resultado = "duplicada";
   assert.equal((await punch()).status, 409);
   resultado = "futura";
   assert.equal((await punch()).status, 400);

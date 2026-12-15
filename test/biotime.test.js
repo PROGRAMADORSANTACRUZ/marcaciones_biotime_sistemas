@@ -9,7 +9,7 @@ const { buscarEmpleado, registrarMarcacion } = require("../biotime");
 
 test("consulta la API HTTPS y valida las respuestas sin acceder a SQL", async (t) => {
   const originalFetch = global.fetch;
-  const names = ["BIOTIME_API_URL", "BIOTIME_API_TOKEN", "BIOTIME_API_TOKEN_FILE"];
+  const names = ["BIOTIME_API_URL", "BIOTIME_API_TOKEN", "BIOTIME_API_TOKEN_FILE", "MODO_PRUEBA"];
   const originalEnv = Object.fromEntries(names.map((name) => [name, process.env[name]]));
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "biotime-token-"));
   const tokenFile = path.join(dir, "token");
@@ -26,6 +26,7 @@ test("consulta la API HTTPS y valida las respuestas sin acceder a SQL", async (t
   process.env.BIOTIME_API_URL = "https://example.test/biotime/";
   process.env.BIOTIME_API_TOKEN = "token-de-entorno";
   process.env.BIOTIME_API_TOKEN_FILE = tokenFile;
+  delete process.env.MODO_PRUEBA;
   let response = { status: 200, body: { empleado: { id: 1, codigo: "123", nombre: "Persona" } } };
   const calls = [];
   global.fetch = async (url, options) => {
@@ -51,6 +52,12 @@ test("consulta la API HTTPS y valida las respuestas sin acceder a SQL", async (t
   }
   assert.equal(calls.at(-1).options.headers.Authorization, "Bearer token-de-archivo");
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), { cedula: "123", tipo: "entrada", hora: "08:00" });
+  process.env.MODO_PRUEBA = "1";
+  response = { status: 200, body: { resultado: "simulada", fecha: "2026-01-01 08:00:00" } };
+  assert.equal((await registrarMarcacion(employee, "entrada", "08:00")).resultado, "simulada");
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), { cedula: "123", tipo: "entrada", hora: "08:00", prueba: true });
+  response = { status: 201, body: { resultado: "registrada", id: 1, fecha: "2026-01-01 08:00:00" } };
+  await assert.rejects(registrarMarcacion(employee, "entrada", "08:00"), /real en modo de prueba/);
   response = { status: 403, body: { resultado: "simulada" } };
   await assert.rejects(registrarMarcacion(employee, "entrada", "08:00"), /inesperada/);
   response = { status: 401, body: { detail: "No autorizado" } };

@@ -58,8 +58,21 @@ test("en producción rechaza el PIN corto de prueba", async (t) => {
   `;
   const result = spawnSync(process.execPath, ["-e", script], {
     cwd: path.join(__dirname, ".."),
-    env: { ...process.env, NODE_ENV: "production", USUARIOS_FILE: usersFile },
+    env: { ...process.env, NODE_ENV: "production", MODO_PRUEBA: "", USUARIOS_FILE: usersFile },
     encoding: "utf8",
   });
   assert.equal(result.status, 0, result.stderr);
+  const prueba = spawnSync(process.execPath, ["-e", `
+    const { guardarUsuario, verificarPin, pinValido } = require('./usuarios');
+    (async () => {
+      if (!pinValido('0000') || pinValido('12345')) throw new Error('PIN de prueba inválido');
+      await guardarUsuario('123', '0000');
+      if (!await verificarPin('123', '0000')) throw new Error('PIN no verificado');
+    })().catch((error) => { console.error(error); process.exitCode = 1; });
+  `], {
+    cwd: path.join(__dirname, ".."),
+    env: { ...process.env, NODE_ENV: "production", MODO_PRUEBA: "1", USUARIOS_FILE: usersFile },
+    encoding: "utf8",
+  });
+  assert.equal(prueba.status, 0, prueba.stderr);
 });

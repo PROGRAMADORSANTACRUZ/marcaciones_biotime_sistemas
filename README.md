@@ -74,8 +74,10 @@ requiere reaplicar las etiquetas de Traefik al servicio después de desplegar.
 Usa una sola réplica: las sesiones y el límite de intentos están en memoria.
 Valida la clasificación y el cálculo de las marcaciones antes de usarlas en
 nómina.
-La imagen usa `NODE_ENV=production` y exige un PIN de 8 a 12 dígitos; el PIN
-de cuatro dígitos de desarrollo no permite iniciar sesión en producción.
+La imagen usa `NODE_ENV=production` y exige un PIN de 8 a 12 dígitos. Para
+pruebas, `MODO_PRUEBA=1` habilita también PIN de cuatro dígitos y envía todas
+las marcaciones a la API con `prueba: true`: no deben guardarse en BioTime.
+Desactiva ese modo y reemplaza los PIN antes de usar marcaciones reales.
 
 ## Pruebas y API
 

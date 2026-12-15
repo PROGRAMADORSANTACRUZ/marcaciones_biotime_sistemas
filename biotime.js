@@ -49,10 +49,16 @@ async function buscarEmpleado(cedula) {
 }
 
 async function registrarMarcacion(empleado, tipo, hora) {
-  const { status, cuerpo } = await solicitar("/marcaciones", { cedula: empleado.codigo, tipo, hora });
+  const prueba = process.env.MODO_PRUEBA === "1";
+  const datos = { cedula: empleado.codigo, tipo, hora };
+  if (prueba) datos.prueba = true;
+  const { status, cuerpo } = await solicitar("/marcaciones", datos);
   const estados = { registrada: 201, simulada: 200, futura: 400, empleado: 403, duplicada: 409 };
   if (!Object.hasOwn(estados, cuerpo.resultado) || estados[cuerpo.resultado] !== status) {
     throw new Error("Respuesta de marcación inesperada de BioTime.");
+  }
+  if (prueba && cuerpo.resultado === "registrada") {
+    throw new Error("BioTime confirmó una marcación real en modo de prueba.");
   }
   return cuerpo;
 }

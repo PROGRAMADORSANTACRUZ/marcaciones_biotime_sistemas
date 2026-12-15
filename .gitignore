@@ -1,0 +1,8 @@
+node_modules/
+usuarios.local.json
+.env
+.env.*
+secrets.ini
+*.pem
+*.key
+*.pfx

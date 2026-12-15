@@ -1,0 +1,9 @@
+*
+!package.json
+!package-lock.json
+!server.js
+!biotime.js
+!usuarios.js
+!crear-usuario.js
+!public/
+!public/**

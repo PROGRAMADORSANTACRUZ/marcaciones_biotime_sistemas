@@ -1,0 +1,17 @@
+{
+  "name": "marcaciones-sistemas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interfaz de prueba para marcaciones del equipo de Sistemas",
+  "scripts": {
+    "start": "node server.js",
+    "crear-usuario": "node crear-usuario.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "mssql": "^12.8.4"
+  },
+  "engines": {
+    "node": ">=18.19"
+  }
+}

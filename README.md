@@ -60,10 +60,17 @@ Antes de producción revisa la autenticación y los límites de intentos.
 
 El `Dockerfile` ejecuta la aplicación sin privilegios. Configura el token en
 Dokploy mediante `BIOTIME_API_TOKEN` o móntalo como secreto de solo lectura en
-`/run/secrets/biotime_api_token`. Monta el archivo de usuarios como secreto de
-solo lectura accesible por el usuario del contenedor, en
-`/run/secrets/usuarios.json`. No incluyas credenciales en la imagen. El chequeo
-de salud comprueba únicamente que el proceso HTTP responda; no verifica BioTime.
+`/run/secrets/biotime_api_token`. En el despliegue actual, el archivo de usuarios
+está en el servidor y se monta mediante un bind configurado en Dokploy en
+`/run/secrets/usuarios.json`, para conservarlo al redesplegar. Contiene cédulas y
+hashes de PIN, no PIN en texto plano; protégelo y no lo subas al repositorio.
+El directorio es privado de root y el archivo es de `root:1000`, con permisos
+`0440`: el usuario `node` puede leerlo, pero no modificarlo. Dokploy no marca el
+bind como solo lectura, por lo que estos permisos son necesarios. No incluyas
+credenciales en la imagen. El chequeo de salud comprueba únicamente que el
+proceso HTTP responda; no verifica BioTime.
+Si se reemplaza el archivo de usuarios, conserva sus permisos y redespliega para
+que el bind apunte al archivo nuevo.
 
 La interfaz está publicada en `https://acesso.grupo-santacruz.com`, pero el
 inicio de sesión y las marcaciones requieren configurar la API y el archivo de

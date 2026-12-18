@@ -46,8 +46,10 @@ reemplazar los encabezados `X-Forwarded-Proto` y `X-Forwarded-For`, y enviar
 `$env:TRUST_HTTPS_PROXY="1"; node server.js`. Para un proxy en otra dirección,
 configura además `TRUST_PROXY_ADDRESSES` con sus IP exactas separadas por comas.
 Solo confía en proxies controlados que eliminen encabezados recibidos del
-cliente. Si cambia la IP del proxy habrá que actualizarla. No expongas Node
-directamente.
+cliente. Opcionalmente, `TRUST_PROXY_HOSTNAME` permite resolver las IP actuales
+del proxy por DNS para cada solicitud sensible. Usa únicamente DNS y redes bajo
+tu control: quien pueda modificar sus respuestas podría hacerse pasar por el
+proxy. No expongas Node directamente.
 Usa un certificado confiable por el celular. El PIN de cuatro dígitos es solo
 para pruebas y debe cambiarse por uno más robusto antes de desplegar.
 
@@ -74,8 +76,10 @@ que el bind apunte al archivo nuevo.
 
 La interfaz está publicada en `https://acesso.grupo-santacruz.com`, pero el
 inicio de sesión y las marcaciones requieren configurar la API y el archivo de
-usuarios con PIN resistentes. Dokploy confía únicamente en la IP actual de
-Traefik; si cambia, revisa y actualiza la IP autorizada.
+usuarios con PIN resistentes. En Docker Swarm, configura
+`TRUST_HTTPS_PROXY=1` y `TRUST_PROXY_HOSTNAME=tasks.traefik`; deja
+`TRUST_PROXY_ADDRESSES` vacío para no conservar IP antiguas. Docker DNS debe
+resolver ese nombre a las tareas reales de Traefik en una red controlada.
 El despliegue automático está desactivado porque el proxy de este servidor
 requiere reaplicar las etiquetas de Traefik al servicio después de desplegar.
 Usa una sola réplica: las sesiones y el límite de intentos están en memoria.

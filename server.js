@@ -5,6 +5,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const net = require("node:net");
+const dns = require("node:dns").promises;
 const { buscarEmpleado, registrarMarcacion } = require("./biotime");
 const { verificarPin, pinValido } = require("./usuarios");
 
@@ -40,12 +41,17 @@ async function readJson(req, res) {
 
 function createServer({ consultarEmpleado = buscarEmpleado, comprobarPin = verificarPin,
   guardarMarcacion = registrarMarcacion, trustHttpsProxy = process.env.TRUST_HTTPS_PROXY === "1",
-  trustedProxyAddresses = process.env.TRUST_PROXY_ADDRESSES || "" } = {}) {
+  trustedProxyAddresses = process.env.TRUST_PROXY_ADDRESSES || "",
+  trustedProxyHostname = process.env.TRUST_PROXY_HOSTNAME || "",
+  resolveProxyAddresses = dns.resolve4 } = {}) {
   const sessions = new Map();
   const attempts = new Map();
   const proxyAddresses = trustedProxyAddresses.split(",").map((address) => address.trim()).filter(Boolean);
   if (proxyAddresses.some((address) => !net.isIP(address))) {
     throw new Error("TRUST_PROXY_ADDRESSES debe contener direcciones IP válidas.");
+  }
+  if (trustedProxyHostname && !/^(?=.{1,253}$)[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$/.test(trustedProxyHostname)) {
+    throw new Error("TRUST_PROXY_HOSTNAME debe ser un nombre DNS válido.");
   }
 
   function getSession(req) {
@@ -66,14 +72,19 @@ function createServer({ consultarEmpleado = buscarEmpleado, comprobarPin = verif
     const remote = (req.socket.remoteAddress || "").replace(/^::ffff:/, "");
     const isLocal = ["127.0.0.1", "::1"].includes(remote);
     const forwarded = Boolean(req.headers["x-forwarded-proto"] || req.headers["x-forwarded-for"]);
-    const secureProxy = trustHttpsProxy && (isLocal || proxyAddresses.includes(remote)) &&
-      req.headers["x-forwarded-proto"] === "https";
-    const secure = Boolean(req.socket.encrypted || secureProxy);
-    if (["/api/login", "/api/sesion", "/api/logout", "/api/marcaciones"].includes(url.pathname) &&
-        !secure && !(isLocal && !forwarded)) {
-      return json(res, 403, { error: "Se requiere una conexión HTTPS segura." });
-    }
     try {
+      const sensitive = ["/api/login", "/api/sesion", "/api/logout", "/api/marcaciones"].includes(url.pathname);
+      let secureProxy = false;
+      if (sensitive && trustHttpsProxy && req.headers["x-forwarded-proto"] === "https") {
+        secureProxy = isLocal || proxyAddresses.includes(remote);
+        if (!secureProxy && trustedProxyHostname) {
+          secureProxy = (await resolveProxyAddresses(trustedProxyHostname)).includes(remote);
+        }
+      }
+      const secure = Boolean(req.socket.encrypted || secureProxy);
+      if (sensitive && !secure && !(isLocal && !forwarded)) {
+        return json(res, 403, { error: "Se requiere una conexión HTTPS segura." });
+      }
       if (req.method === "GET" && url.pathname === "/api/estado") {
         return json(res, 200, { horaServidor: new Date().toISOString() });
       }

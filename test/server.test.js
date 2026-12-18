@@ -140,3 +140,37 @@ test("solo acepta encabezados HTTPS de un proxy habilitado", async (t) => {
   assert.equal(insecureSession.status, 403);
   assert.throws(() => createServer({ trustedProxyAddresses: "not-an-ip" }), /IP válidas/);
 });
+
+test("reconoce los cambios de IP del proxy por DNS y rechaza otros orígenes", async (t) => {
+  let addresses = ["10.0.0.2"];
+  let remote = "10.0.0.2";
+  let failDns = false;
+  const server = createServer({
+    trustHttpsProxy: true,
+    trustedProxyAddresses: "",
+    trustedProxyHostname: "tasks.traefik",
+    resolveProxyAddresses: async (name) => {
+      assert.equal(name, "tasks.traefik");
+      if (failDns) throw new Error("DNS no disponible");
+      return addresses;
+    },
+  });
+  server.on("connection", (socket) => {
+    Object.defineProperty(socket, "remoteAddress", { value: remote });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const session = (proto = "https") => fetch(`http://127.0.0.1:${server.address().port}/api/sesion`, {
+    headers: { "X-Forwarded-Proto": proto, Connection: "close" },
+  });
+
+  assert.equal((await session()).status, 401);
+  addresses = ["10.0.0.3"];
+  assert.equal((await session()).status, 403);
+  remote = "10.0.0.3";
+  assert.equal((await session()).status, 401);
+  assert.equal((await session("http")).status, 403);
+  failDns = true;
+  assert.equal((await session()).status, 503);
+  assert.throws(() => createServer({ trustedProxyHostname: "not a host" }), /nombre DNS válido/);
+});

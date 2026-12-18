@@ -80,6 +80,10 @@ usuarios con PIN resistentes. En Docker Swarm, configura
 `TRUST_HTTPS_PROXY=1` y `TRUST_PROXY_HOSTNAME=tasks.traefik`; deja
 `TRUST_PROXY_ADDRESSES` vacío para no conservar IP antiguas. Docker DNS debe
 resolver ese nombre a las tareas reales de Traefik en una red controlada.
+Mientras el commit del proxy no esté publicado en Git, Dokploy monta
+temporalmente una copia de `server.js` sobre `/app/server.js`. Tras publicar y
+desplegar el commit, elimina ese montaje para que futuros cambios de Git no
+queden ocultos.
 El despliegue automático está desactivado porque el proxy de este servidor
 requiere reaplicar las etiquetas de Traefik al servicio después de desplegar.
 Usa una sola réplica: las sesiones y el límite de intentos están en memoria.
